@@ -62,21 +62,30 @@ export default function VideoRecorder({ ex }: { ex: Exercise }) {
   async function upload() {
     if (!blob) return;
     setState('uploading'); setMsg('');
-    const { data } = await supabase.auth.getSession();
-    const fd = new FormData();
-    fd.append('file', new File([blob], 'video', { type: blob.type }));
-    fd.append('exercise_id', ex.id);
     try {
-      const res = await fetch(`${SUPABASE_URL}/functions/v1/upload-video`, {
+      if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+        throw new Error('Thiếu cấu hình Supabase của website.');
+      }
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (!data.session) throw new Error('Phiên học đã hết hạn. Hãy đăng nhập lại rồi nộp video.');
+
+      const fd = new FormData();
+      fd.append('file', new File([blob], 'video', { type: blob.type }));
+      fd.append('exercise_id', ex.id);
+      const res = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/upload-video`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${data.session?.access_token}`, apikey: SUPABASE_ANON_KEY },
+        headers: { Authorization: `Bearer ${data.session.access_token}`, apikey: SUPABASE_ANON_KEY },
         body: fd,
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error ?? 'Lỗi không xác định');
       setSubmitted((n) => n + 1); setState('done');
     } catch (e) {
-      setMsg('Nộp bài chưa được: ' + (e as Error).message); setState('recorded');
+      const detail = e instanceof TypeError && e.message === 'Failed to fetch'
+        ? 'Không kết nối được chức năng upload-video. Kiểm tra Edge Function đã deploy lên đúng Supabase project và cấu hình CORS.'
+        : e instanceof Error ? e.message : 'Lỗi không xác định';
+      setMsg('Nộp bài chưa được: ' + detail); setState('recorded');
     }
   }
 

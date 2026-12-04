@@ -93,6 +93,12 @@ create policy "attempts: đọc của mình hoặc giáo viên" on public.attemp
 create policy "videos: đọc của mình hoặc giáo viên" on public.video_submissions
   for select to authenticated using (user_id = auth.uid() or public.is_teacher());
 
+-- RLS controls which rows can be read; SQL grants allow the API role to query these tables.
+grant usage on schema public to authenticated, service_role;
+grant select on public.profiles, public.exercises, public.attempts, public.video_submissions to authenticated;
+grant select on public.profiles, public.exercises to service_role;
+grant insert on public.video_submissions to service_role;
+
 -- 5) RPC chấm bài (đáp án nằm trên server)
 create function public.grade_exercise(p_exercise_id text, p_answers jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$

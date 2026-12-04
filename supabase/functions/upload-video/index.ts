@@ -3,6 +3,9 @@
 // (SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY được Supabase cấp sẵn)
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
+const safeFilenamePart = (value: string | null | undefined, fallback: string) =>
+  (value ?? '').normalize('NFKC').trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || fallback;
+
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -50,14 +53,21 @@ Deno.serve(async (req) => {
 
     // 3) Kiểm tra bài tập hợp lệ (service role bỏ qua RLS)
     const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const { data: ex } = await admin.from('exercises').select('id,type').eq('id', exerciseId).maybeSingle();
-    if (!ex || ex.type !== 'video') return json({ error: 'Bài tập không hợp lệ' }, 400);
-    const { data: prof } = await admin.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
+    const { data: ex, error: exerciseError } = await admin
+      .from('exercises').select('id,type,unit,lesson').eq('id', exerciseId).maybeSingle();
+    if (exerciseError) return json({ error: 'Không thể kiểm tra bài tập', detail: exerciseError.message }, 500);
+    if (!ex) return json({ error: `Không tìm thấy bài tập "${exerciseId}" trong Supabase` }, 404);
+    if (ex.type !== 'video') return json({ error: `Bài tập "${exerciseId}" không phải bài video` }, 400);
+    const { data: prof, error: profileError } = await admin.from('profiles')
+      .select('full_name,class_name').eq('id', user.id).maybeSingle();
+    if (profileError) return json({ error: 'Không thể đọc tên và lớp học sinh', detail: profileError.message }, 500);
 
     // 4) Upload lên Drive (multipart)
     const ext = file.type.includes('mp4') ? 'mp4' : 'webm';
-    const who = String(prof?.full_name ?? user.email ?? user.id).replace(/[^\p{L}\p{N}_-]+/gu, '_');
-    const name = `${who}_${exerciseId}_${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
+    const studentName = safeFilenamePart(prof?.full_name ?? user.email, 'Hoc-sinh');
+    const className = safeFilenamePart(prof?.class_name, 'Chua-ro-lop');
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const name = `${studentName}-${className}-Unit${ex.unit}-Lesson${ex.lesson}-${timestamp}.${ext}`;
     const token = await driveAccessToken();
     const boundary = 'gk' + crypto.randomUUID();
     const enc = new TextEncoder();

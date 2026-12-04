@@ -7,7 +7,7 @@ Web ôn tập & làm bài tập cho học viên. Hiện có **Unit 1 – Feeling
 ```
 src/                    giao diện React
   data/units.ts         nội dung từ vựng/ngữ pháp/phonics (sửa ở đây để thêm Unit)
-supabase/migrations/    001_schema.sql (bảng + RLS + RPC), 002_seed_unit1.sql (bài tập + đáp án), 003_student_class.sql (lưu lớp)
+supabase/migrations/    001_schema.sql (bảng + RLS + RPC), 002_seed_unit1.sql (bài tập + đáp án), 003_student_class.sql (lưu lớp), 004_authenticated_select_grants.sql (quyền đọc qua API)
 supabase/functions/upload-video/   Edge Function đẩy video lên Google Drive
 .github/workflows/deploy.yml       tự build + deploy GitHub Pages
 ```
@@ -16,7 +16,7 @@ supabase/functions/upload-video/   Edge Function đẩy video lên Google Drive
 
 - Học sinh xem bài **không cần đăng nhập**; muốn làm bài tập chỉ cần nhập tên và lớp. Ứng dụng dùng tài khoản ẩn danh để gắn kết quả với học sinh; phiên đăng nhập được giữ trên trình duyệt/thiết bị, nên không đăng xuất hoặc xóa dữ liệu trình duyệt nếu muốn tiếp tục xem tiến độ cũ.
 - **Đáp án nằm trong DB, học sinh không đọc được** (bảng `exercise_keys` bật RLS, không có policy). Chấm điểm qua RPC `grade_exercise`, kết quả lưu ở bảng `attempts`.
-- **Video:** trình duyệt quay (tối đa 2 phút, ~1Mbps ≈ 7MB/phút) → Edge Function `upload-video` kiểm tra đăng nhập → upload vào **thư mục Drive của cô** → lưu link vào bảng `video_submissions`. Học sinh không có quyền xem Drive của cô; chỉ cô xem ở trang **Giáo viên** trong web.
+- **Video:** trình duyệt quay (tối đa 2 phút, ~1Mbps ≈ 7MB/phút) → Edge Function `upload-video` kiểm tra đăng nhập → upload vào **thư mục Drive của cô** với tên dạng `Tên-Lớp-Unit1-Lesson2-ngày-giờ.webm` → lưu link vào bảng `video_submissions`. Học sinh không có quyền xem Drive của cô; chỉ cô xem ở trang **Giáo viên** trong web.
 - **Audio:** dùng giọng đọc của trình duyệt (miễn phí, không cần file). Muốn giọng thật, upload mp3 vào Storage bucket `media` (đã tạo sẵn) rồi sửa `src/lib/speech.ts`.
 
 ---
@@ -24,9 +24,11 @@ supabase/functions/upload-video/   Edge Function đẩy video lên Google Drive
 ## Bước 1. Tạo project Supabase
 
 1. Vào https://supabase.com → **New project** (nhớ mật khẩu database).
-2. **SQL Editor** → dán lần lượt `001_schema.sql`, `002_seed_unit1.sql`, rồi `003_student_class.sql` → Run.
-3. **Authentication → Providers → Anonymous Sign-Ins**: bật đăng nhập ẩn danh để học sinh có thể vào học chỉ bằng tên và lớp. **Authentication → Providers → Email** vẫn dùng cho tài khoản giáo viên.
-4. Lấy khoá: **Project Settings → API** → copy `Project URL` và `anon public key`.
+2. **SQL Editor** → dán lần lượt `001_schema.sql`, `002_seed_unit1.sql`, `003_student_class.sql`, rồi `004_authenticated_select_grants.sql` → Run.
+3. Vào **Authentication → Sign In / Providers → Anonymous Sign-Ins** (tên mục có thể hơi khác theo giao diện Supabase) và bật **Allow anonymous sign-ins**. Nếu chưa bật, học sinh sẽ thấy lỗi "Tính năng vào học bằng tên và lớp chưa được bật". Thay đổi này có hiệu lực ngay, không cần deploy lại website.
+4. **Authentication → Providers → Email** vẫn dùng cho tài khoản giáo viên. Nếu đã chạy schema trước khi có cột lớp, nhớ chạy `003_student_class.sql` trong SQL Editor để thêm cột `class_name`.
+5. Nếu website báo lỗi quyền đọc bài tập hoặc khi nộp video báo không tìm thấy bài tập, mở file `004_authenticated_select_grants.sql`, chạy nội dung trong **SQL Editor** của đúng project Supabase, rồi deploy lại Edge Function. Các quyền được cấp tối thiểu cho vai trò authenticated và service_role; RLS hiện có vẫn giới hạn dữ liệu và bảng đáp án không được cấp quyền đọc.
+6. Lấy khoá: **Project Settings → API** → copy `Project URL` và `anon public key`.
 
 ## Bước 2. Chạy thử trên máy
 
@@ -36,14 +38,18 @@ npm install
 npm run dev               # mở http://localhost:5173
 ```
 
-Chọn **Đăng nhập dành cho giáo viên** để đăng ký tài khoản của cô trên web, rồi vào **SQL Editor** chạy lệnh sau để biến thành giáo viên:
+### Tạo và đăng nhập tài khoản giáo viên
+
+1. Mở trang web, chọn **Đăng nhập** → **Đăng nhập dành cho giáo viên** → **Chưa có tài khoản giáo viên? Đăng ký**. Nhập tên, email và mật khẩu.
+2. Nếu Supabase yêu cầu xác nhận email, mở email để xác nhận, rồi quay lại trang đăng nhập giáo viên và đăng nhập bằng email/mật khẩu vừa tạo.
+3. Để cấp quyền giáo viên, vào **Supabase → SQL Editor** và chạy lệnh sau, thay email mẫu bằng email tài khoản giáo viên:
 
 ```sql
 update public.profiles set role = 'teacher'
 where id = (select id from auth.users where email = 'EMAIL_CUA_CO@gmail.com');
 ```
 
-Đăng xuất/đăng nhập lại sẽ thấy nút **👩‍🏫 Giáo viên**.
+4. Đăng xuất rồi đăng nhập lại. Nút **👩‍🏫 Giáo viên** sẽ xuất hiện trên website.
 
 ## Bước 3. Kết nối Google Drive để nhận video
 
@@ -68,6 +74,8 @@ npx supabase functions deploy upload-video
 Thay từng `...` bằng giá trị thật, không gõ dấu `...`. Lệnh một dòng này dùng được trong PowerShell và Bash.
 
 Thử: nhập tên và lớp học sinh → Unit 1 → Lesson 1 → Bài tập → quay và nộp video. File sẽ xuất hiện trong thư mục Drive, link ở trang Giáo viên.
+
+Lưu ý: GitHub Actions chỉ deploy website; Edge Function phải deploy riêng bằng lệnh `npx supabase functions deploy upload-video` ở trên, sau khi đã `npx supabase link` đúng project. Nếu trình duyệt báo `Failed to fetch`, kiểm tra trong **Supabase → Edge Functions** xem `upload-video` đã deploy vào đúng project với URL trong secret `VITE_SUPABASE_URL` chưa.
 
 ## Bước 4. Đưa lên GitHub Pages (không đụng site cũ)
 
